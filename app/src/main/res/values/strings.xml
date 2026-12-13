@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Knopf</string>
+    <string name="service_description">Knopf belegt Tasten deiner Fernbedienung mit Apps deiner Wahl, z. B. den YouTube-Knopf mit MyTube. Es werden nur Tastendrücke und der Name der geöffneten App ausgewertet, nichts wird gespeichert oder gesendet.</string>
+</resources>
