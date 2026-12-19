@@ -84,7 +84,7 @@ public class MainActivity extends Activity {
         title.setText("Knopf");
         list.addView(title);
         TextView sub = text(16, TEXT2, false);
-        sub.setText("Belege Tasten deiner Fernbedienung mit deinen Apps – entwickelt von Erlin Ramaj");
+        sub.setText("Belege Tasten deiner Fernbedienung mit deinen Apps – Version 1.1, entwickelt von Erlin Ramaj");
         sub.setPadding(0, dp(6), 0, dp(10));
         list.addView(sub);
 
@@ -122,7 +122,8 @@ public class MainActivity extends Activity {
         // 3. Eigene Tasten
         section("Eigene Tastenbelegungen");
         note("Wähle „Neue Taste belegen“, drücke die gewünschte Taste auf der Fernbedienung und wähle dann eine App. "
-                + "Steuerkreuz, OK, Zurück, Home, Lautstärke und Ein/Aus lassen sich nicht belegen, damit die Fernbedienung bedienbar bleibt.");
+                + "Steuerkreuz, OK, Zurück, Home, Lautstärke und Ein/Aus lassen sich nicht belegen, damit die Fernbedienung bedienbar bleibt. "
+                + "Hinweis: Solange eigene Tasten belegt sind, reagiert die Fernbedienung minimal verzögert. Die YouTube-Umleitung allein bremst nichts.");
         row("+  Neue Taste belegen", on ? "Taste drücken, dann App wählen" : "Zuerst den Dienst einschalten", "learn", () -> {
             if (!serviceEnabled() || !KnopfService.running()) {
                 toast("Bitte zuerst den Dienst in Schritt 1 einschalten");

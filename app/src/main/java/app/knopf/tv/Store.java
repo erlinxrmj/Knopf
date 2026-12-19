@@ -49,8 +49,9 @@ public final class Store {
     }
 
     public static void setMapping(Context c, int keyCode, String pkg) {
-        if (pkg == null) sp(c).edit().remove("k_" + keyCode).apply();
-        else sp(c).edit().putString("k_" + keyCode, pkg).apply();
+        if (pkg == null) sp(c).edit().remove("k_" + keyCode).commit();
+        else sp(c).edit().putString("k_" + keyCode, pkg).commit();
+        KnopfService.refresh();
     }
 
     /** Alle Belegungen: Tastencode → App-Paket. */

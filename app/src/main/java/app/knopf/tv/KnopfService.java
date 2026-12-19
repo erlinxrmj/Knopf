@@ -1,6 +1,7 @@
 package app.knopf.tv;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -36,16 +37,43 @@ public class KnopfService extends AccessibilityService {
     public static void learn(Learner l) {
         learner = l;
         learnerUntil = SystemClock.uptimeMillis() + 15_000;
+        refresh();
     }
 
     public static void stopLearning() {
         learner = null;
+        refresh();
+    }
+
+    /**
+     * Tasten nur dann abfangen, wenn es eigene Belegungen gibt (oder gerade eine Taste eingelernt wird).
+     * Ständiges Abfangen verzögert jede Taste minimal – dann hält der Fernseher kurze OK-Drücke
+     * für lange (Menü „Öffnen/Deinstallieren“) und gehaltene Lautstärke-Tasten wirken nur stufenweise.
+     * Die YouTube-Umleitung braucht das Abfangen nicht.
+     */
+    public static void refresh() {
+        KnopfService s = instance;
+        if (s != null) s.main.post(s::updateFiltering);
+    }
+
+    private void updateFiltering() {
+        AccessibilityServiceInfo info = getServiceInfo();
+        if (info == null) return;
+        boolean need = learner != null || !Store.mappings(this).isEmpty();
+        int flags = need
+                ? info.flags | AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+                : info.flags & ~AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS;
+        if (flags != info.flags) {
+            info.flags = flags;
+            setServiceInfo(info);
+        }
     }
 
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
+        updateFiltering();
     }
 
     @Override
@@ -69,6 +97,7 @@ public class KnopfService extends AccessibilityService {
         if (l != null && SystemClock.uptimeMillis() > learnerUntil) {
             learner = null;
             l = null;
+            main.post(this::updateFiltering);
         }
         if (l != null && !Store.isBlocked(code)) {
             if (down) {
@@ -76,6 +105,7 @@ public class KnopfService extends AccessibilityService {
                 swallowUpFor = code;
                 final Learner target = l;
                 main.post(() -> target.onKey(code));
+                main.post(this::updateFiltering);
             }
             return true;
         }
