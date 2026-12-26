@@ -2,7 +2,30 @@ plugins {
     id 'com.android.application'
 }
 
+// Fester Ort für den Signatur-Schlüssel: Nur dieser Ordner wird im Build (build.yml) zwischen-
+// gespeichert. Ohne das entsteht bei jedem Build ein neuer Schlüssel, und Updates lassen sich
+// nicht über die alte Version installieren.
+def signingKey = new File(System.getProperty('user.home'), '.android/debug.keystore')
+if (!signingKey.exists()) {
+    signingKey.parentFile.mkdirs()
+    def p = ['keytool', '-genkeypair', '-keystore', signingKey.path, '-storetype', 'PKCS12',
+             '-storepass', 'android', '-keypass', 'android', '-alias', 'androiddebugkey',
+             '-keyalg', 'RSA', '-keysize', '2048', '-validity', '10950',
+             '-dname', 'CN=Android Debug,O=Android,C=US'].execute()
+    p.waitForProcessOutput(System.out, System.err)
+    if (p.exitValue() != 0) throw new GradleException('Signatur-Schlüssel konnte nicht erzeugt werden')
+}
+
 android {
+    signingConfigs {
+        debug {
+            storeFile signingKey
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+
     namespace 'app.knopf.tv'
     compileSdk 35
 
