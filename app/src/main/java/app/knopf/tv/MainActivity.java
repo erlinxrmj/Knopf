@@ -84,7 +84,7 @@ public class MainActivity extends Activity {
         title.setText("Knopf");
         list.addView(title);
         TextView sub = text(16, TEXT2, false);
-        sub.setText("Belege Tasten deiner Fernbedienung mit deinen Apps – Version 1.3, entwickelt von Erlin Ramaj");
+        sub.setText("Belege Tasten deiner Fernbedienung mit deinen Apps – Version 1.4, entwickelt von Erlin Ramaj");
         sub.setPadding(0, dp(6), 0, dp(10));
         list.addView(sub);
 
@@ -123,7 +123,7 @@ public class MainActivity extends Activity {
         section("Eigene Tastenbelegungen");
         note("Wähle „Neue Taste belegen“, drücke die gewünschte Taste auf der Fernbedienung und wähle dann eine App. "
                 + "Steuerkreuz, OK, Zurück, Home, Lautstärke und Ein/Aus lassen sich nicht belegen, damit die Fernbedienung bedienbar bleibt. "
-                + "Alle anderen Tasten funktionieren wie gewohnt weiter. Öffnet der YouTube-Knopf trotz Umleitung nichts, belege ihn hier.");
+                + "Lautstärke: einmal antippen, dann halten. Die belegten Tasten machen danach ein paar Sekunden Pause. Öffnet der YouTube-Knopf trotz Umleitung nichts, belege ihn hier.");
         row("+  Neue Taste belegen", on ? "Taste drücken, dann App wählen" : "Zuerst den Dienst einschalten", "learn", () -> {
             if (!serviceEnabled() || !KnopfService.running()) {
                 toast("Bitte zuerst den Dienst in Schritt 1 einschalten");
@@ -138,9 +138,9 @@ public class MainActivity extends Activity {
                     "map" + code, () -> editMapping(code));
         }
 
-        if (!KnopfService.volReport.isEmpty()) {
+        if (KnopfService.running()) {
             TextView vol = text(13, 0xFF777777, false);
-            vol.setText("Lautstärke-Messung: " + KnopfService.volReport);
+            vol.setText("Lautstärke-Pause: " + KnopfService.volumePauses + "× ausgelöst");
             vol.setPadding(dp(4), dp(20), 0, 0);
             list.addView(vol);
         }

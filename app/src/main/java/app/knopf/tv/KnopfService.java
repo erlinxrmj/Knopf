@@ -2,7 +2,10 @@ package app.knopf.tv;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
-import android.media.AudioManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -49,7 +52,7 @@ public class KnopfService extends AccessibilityService {
 
     /**
      * Tasten nur dann abfangen, wenn es eigene Belegungen gibt (oder gerade eine Taste eingelernt wird).
-     * Beim Abfangen wiederholt Android gehaltene Tasten nicht mehr, das übernimmt dann {@link #hold}.
+     * Beim Abfangen wiederholt Android gehaltene Tasten nicht mehr, siehe {@link #hold} und {@link #pauseForVolume}.
      * Die YouTube-Umleitung braucht das Abfangen nicht.
      */
     public static void refresh() {
@@ -60,7 +63,7 @@ public class KnopfService extends AccessibilityService {
     private void updateFiltering() {
         AccessibilityServiceInfo info = getServiceInfo();
         if (info == null) return;
-        boolean need = learner != null || !Store.mappings(this).isEmpty();
+        boolean need = learner != null || (!volumePause && !Store.mappings(this).isEmpty());
         int flags = need
                 ? info.flags | AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
                 : info.flags & ~AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS;
@@ -74,18 +77,55 @@ public class KnopfService extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
+        // Name der Konstante AudioManager.VOLUME_CHANGED_ACTION (nicht öffentlich)
+        IntentFilter f = new IntentFilter("android.media.VOLUME_CHANGED_ACTION");
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(volumeReceiver, f, Context.RECEIVER_EXPORTED);
+        else registerReceiver(volumeReceiver, f);
         updateFiltering();
     }
 
-    // ---------------- Gehaltene Tasten ----------------
+    // ---------------- Lautstärke ----------------
+
+    /** So lange nach der letzten Lautstärke-Änderung bleiben die Tasten unberührt. */
+    private static final long VOLUME_PAUSE = 6_000;
+    private boolean volumePause;
+    /** Wie oft die Pause ausgelöst wurde, für die Anzeige in der App. */
+    static volatile int volumePauses;
+
+    private final Runnable endVolumePause = () -> {
+        volumePause = false;
+        updateFiltering();
+    };
+
+    /**
+     * Viele Fernseher verarbeiten die Lautstärke vor den Apps, wiederholen eine gehaltene Taste aber
+     * nicht mehr, sobald irgendein Dienst Tasten abfängt. Darum hört Knopf damit kurz auf, sobald
+     * sich die Lautstärke ändert: einmal antippen, dann läuft das Halten normal durch.
+     */
+    private void pauseForVolume() {
+        if (!volumePause) {
+            volumePause = true;
+            volumePauses++;
+            stopHold(); // das Loslassen einer Taste käme während der Pause nicht mehr an
+            swallowUpFor = -1;
+            updateFiltering();
+        }
+        main.removeCallbacks(endVolumePause);
+        main.postDelayed(endVolumePause, VOLUME_PAUSE);
+    }
+
+    private final BroadcastReceiver volumeReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            pauseForVolume();
+        }
+    };
+
+    // ---------------- Gehaltenes Steuerkreuz ----------------
 
     private static final long HOLD_DELAY = 400, HOLD_STEP = 110, HOLD_MAX = 20_000;
     private int heldKey = -1;
     private long heldSince;
-    private int volStart, volLast, volMisses, volTicks, volDowns;
-    private boolean volOtherWay;
-    /** Messwerte vom letzten Halten der Lautstärke-Taste, für die Anzeige in der App. */
-    static volatile String volReport = "";
 
     private final Runnable repeat = new Runnable() {
         @Override
@@ -96,97 +136,47 @@ public class KnopfService extends AccessibilityService {
         }
     };
 
-    /**
-     * Der erste Druck geht normal ans System. Bleibt Lautstärke oder Steuerkreuz gedrückt, wird
-     * er hier wiederholt, weil Android das bei abgefangenen Tasten nicht mehr selbst macht.
-     */
+    private void stopHold() {
+        heldKey = -1;
+        main.removeCallbacks(repeat);
+    }
+
+    /** Android wiederholt abgefangene Tasten nicht mehr selbst: beim Steuerkreuz hier nachholen. */
     private void hold(KeyEvent e) {
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
-        boolean volume = isVolume(e.getKeyCode());
-        if (down && e.getKeyCode() == heldKey) {
-            // Manche Fernbedienungen melden beim Halten mehrfach „gedrückt“: Zeitmessung nicht neu beginnen
-            volDowns++;
-            return;
-        }
-        if (heldKey >= 0 && isVolume(heldKey)) report();
-        main.removeCallbacks(repeat);
-        heldKey = -1;
-        if (!down || e.getRepeatCount() > 0) return;
+        if (down && e.getKeyCode() == heldKey) return;
+        stopHold();
+        if (!down || e.getRepeatCount() > 0 || Build.VERSION.SDK_INT < 33) return;
         switch (e.getKeyCode()) {
-            case KeyEvent.KEYCODE_VOLUME_UP:
-            case KeyEvent.KEYCODE_VOLUME_DOWN:
-                break;
             case KeyEvent.KEYCODE_DPAD_UP:
             case KeyEvent.KEYCODE_DPAD_DOWN:
             case KeyEvent.KEYCODE_DPAD_LEFT:
             case KeyEvent.KEYCODE_DPAD_RIGHT:
-                if (Build.VERSION.SDK_INT < 33) return;
+                heldKey = e.getKeyCode();
+                heldSince = SystemClock.uptimeMillis();
+                main.postDelayed(repeat, HOLD_DELAY);
                 break;
             default:
-                return;
-        }
-        heldKey = e.getKeyCode();
-        heldSince = SystemClock.uptimeMillis();
-        if (volume) {
-            volStart = volLast = volumeNow();
-            volMisses = volTicks = 0;
-            volDowns = 1;
-        }
-        main.postDelayed(repeat, HOLD_DELAY);
-    }
-
-    private static boolean isVolume(int code) {
-        return code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN;
-    }
-
-    private int volumeNow() {
-        AudioManager am = getSystemService(AudioManager.class);
-        return am == null ? -1 : am.getStreamVolume(AudioManager.STREAM_MUSIC);
-    }
-
-    private void report() {
-        AudioManager am = getSystemService(AudioManager.class);
-        volReport = (SystemClock.uptimeMillis() - heldSince) + " ms gehalten, " + volDowns + "× gemeldet, "
-                + volTicks + "× wiederholt, Lautstärke " + volStart + " → " + volumeNow()
-                + (am != null && am.isVolumeFixed() ? ", fest" : "") + (volOtherWay ? ", Weg B" : ", Weg A");
-    }
-
-    /** Lautstärke einen Schritt ändern. Bewegt sich zweimal nichts, den jeweils anderen Weg nehmen. */
-    private void volumeStep(boolean up) {
-        AudioManager am = getSystemService(AudioManager.class);
-        if (am == null) return;
-        int now = am.getStreamVolume(AudioManager.STREAM_MUSIC);
-        boolean atEnd = up ? now >= am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) : now <= 0;
-        volMisses = volTicks > 0 && now == volLast && !atEnd ? volMisses + 1 : 0;
-        if (volMisses >= 2) {
-            volOtherWay = !volOtherWay;
-            volMisses = 0;
-        }
-        volLast = now;
-        volTicks++;
-        int dir = up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
-        try {
-            if (volOtherWay) am.adjustSuggestedStreamVolume(dir, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI);
-            else am.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI);
-        } catch (RuntimeException ignored) { // z. B. „Nicht stören“
+                break;
         }
     }
 
     private void repeatKey(int code) {
-        if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
-            volumeStep(code == KeyEvent.KEYCODE_VOLUME_UP);
-        } else if (Build.VERSION.SDK_INT >= 33) {
-            performGlobalAction(code == KeyEvent.KEYCODE_DPAD_UP ? GLOBAL_ACTION_DPAD_UP
-                    : code == KeyEvent.KEYCODE_DPAD_DOWN ? GLOBAL_ACTION_DPAD_DOWN
-                    : code == KeyEvent.KEYCODE_DPAD_LEFT ? GLOBAL_ACTION_DPAD_LEFT
-                    : GLOBAL_ACTION_DPAD_RIGHT);
-        }
+        if (Build.VERSION.SDK_INT < 33) return;
+        performGlobalAction(code == KeyEvent.KEYCODE_DPAD_UP ? GLOBAL_ACTION_DPAD_UP
+                : code == KeyEvent.KEYCODE_DPAD_DOWN ? GLOBAL_ACTION_DPAD_DOWN
+                : code == KeyEvent.KEYCODE_DPAD_LEFT ? GLOBAL_ACTION_DPAD_LEFT
+                : GLOBAL_ACTION_DPAD_RIGHT);
     }
 
     @Override
     public void onDestroy() {
-        heldKey = -1;
-        main.removeCallbacks(repeat);
+        stopHold();
+        main.removeCallbacks(endVolumePause);
+        try {
+            unregisterReceiver(volumeReceiver);
+        } catch (IllegalArgumentException ignored) { // war nie angemeldet
+        }
         instance = null;
         super.onDestroy();
     }
@@ -195,6 +185,10 @@ public class KnopfService extends AccessibilityService {
     protected boolean onKeyEvent(KeyEvent e) {
         int code = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            if (down) main.post(this::pauseForVolume);
+            return false;
+        }
         hold(e);
 
         // Das Loslassen einer bereits behandelten Taste ebenfalls schlucken
