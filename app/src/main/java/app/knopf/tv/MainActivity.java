@@ -84,7 +84,7 @@ public class MainActivity extends Activity {
         title.setText("Knopf");
         list.addView(title);
         TextView sub = text(16, TEXT2, false);
-        sub.setText("Belege Tasten deiner Fernbedienung mit deinen Apps – Version 1.2, entwickelt von Erlin Ramaj");
+        sub.setText("Belege Tasten deiner Fernbedienung mit deinen Apps – Version 1.3, entwickelt von Erlin Ramaj");
         sub.setPadding(0, dp(6), 0, dp(10));
         list.addView(sub);
 
@@ -136,6 +136,13 @@ public class MainActivity extends Activity {
             final int code = e.getKey();
             row(Store.keyName(code) + "  →  " + Store.appName(this, e.getValue()), "Ändern oder entfernen",
                     "map" + code, () -> editMapping(code));
+        }
+
+        if (!KnopfService.volReport.isEmpty()) {
+            TextView vol = text(13, 0xFF777777, false);
+            vol.setText("Lautstärke-Messung: " + KnopfService.volReport);
+            vol.setPadding(dp(4), dp(20), 0, 0);
+            list.addView(vol);
         }
 
         TextView tip = text(13, 0xFF777777, false);

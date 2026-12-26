@@ -82,6 +82,10 @@ public class KnopfService extends AccessibilityService {
     private static final long HOLD_DELAY = 400, HOLD_STEP = 110, HOLD_MAX = 20_000;
     private int heldKey = -1;
     private long heldSince;
+    private int volStart, volLast, volMisses, volTicks, volDowns;
+    private boolean volOtherWay;
+    /** Messwerte vom letzten Halten der Lautstärke-Taste, für die Anzeige in der App. */
+    static volatile String volReport = "";
 
     private final Runnable repeat = new Runnable() {
         @Override
@@ -97,10 +101,17 @@ public class KnopfService extends AccessibilityService {
      * er hier wiederholt, weil Android das bei abgefangenen Tasten nicht mehr selbst macht.
      */
     private void hold(KeyEvent e) {
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        boolean volume = isVolume(e.getKeyCode());
+        if (down && e.getKeyCode() == heldKey) {
+            // Manche Fernbedienungen melden beim Halten mehrfach „gedrückt“: Zeitmessung nicht neu beginnen
+            volDowns++;
+            return;
+        }
+        if (heldKey >= 0 && isVolume(heldKey)) report();
         main.removeCallbacks(repeat);
         heldKey = -1;
-        // Wiederholt das System doch selbst, nichts doppelt machen
-        if (e.getAction() != KeyEvent.ACTION_DOWN || e.getRepeatCount() > 0) return;
+        if (!down || e.getRepeatCount() > 0) return;
         switch (e.getKeyCode()) {
             case KeyEvent.KEYCODE_VOLUME_UP:
             case KeyEvent.KEYCODE_VOLUME_DOWN:
@@ -116,15 +127,54 @@ public class KnopfService extends AccessibilityService {
         }
         heldKey = e.getKeyCode();
         heldSince = SystemClock.uptimeMillis();
+        if (volume) {
+            volStart = volLast = volumeNow();
+            volMisses = volTicks = 0;
+            volDowns = 1;
+        }
         main.postDelayed(repeat, HOLD_DELAY);
+    }
+
+    private static boolean isVolume(int code) {
+        return code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN;
+    }
+
+    private int volumeNow() {
+        AudioManager am = getSystemService(AudioManager.class);
+        return am == null ? -1 : am.getStreamVolume(AudioManager.STREAM_MUSIC);
+    }
+
+    private void report() {
+        AudioManager am = getSystemService(AudioManager.class);
+        volReport = (SystemClock.uptimeMillis() - heldSince) + " ms gehalten, " + volDowns + "× gemeldet, "
+                + volTicks + "× wiederholt, Lautstärke " + volStart + " → " + volumeNow()
+                + (am != null && am.isVolumeFixed() ? ", fest" : "") + (volOtherWay ? ", Weg B" : ", Weg A");
+    }
+
+    /** Lautstärke einen Schritt ändern. Bewegt sich zweimal nichts, den jeweils anderen Weg nehmen. */
+    private void volumeStep(boolean up) {
+        AudioManager am = getSystemService(AudioManager.class);
+        if (am == null) return;
+        int now = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+        boolean atEnd = up ? now >= am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) : now <= 0;
+        volMisses = volTicks > 0 && now == volLast && !atEnd ? volMisses + 1 : 0;
+        if (volMisses >= 2) {
+            volOtherWay = !volOtherWay;
+            volMisses = 0;
+        }
+        volLast = now;
+        volTicks++;
+        int dir = up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
+        try {
+            if (volOtherWay) am.adjustSuggestedStreamVolume(dir, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI);
+            else am.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI);
+        } catch (RuntimeException ignored) { // z. B. „Nicht stören“
+        }
     }
 
     private void repeatKey(int code) {
         if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
-            AudioManager am = getSystemService(AudioManager.class);
-            if (am != null) am.adjustSuggestedStreamVolume(
-                    code == KeyEvent.KEYCODE_VOLUME_UP ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
-                    AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI);
+            volumeStep(code == KeyEvent.KEYCODE_VOLUME_UP);
         } else if (Build.VERSION.SDK_INT >= 33) {
             performGlobalAction(code == KeyEvent.KEYCODE_DPAD_UP ? GLOBAL_ACTION_DPAD_UP
                     : code == KeyEvent.KEYCODE_DPAD_DOWN ? GLOBAL_ACTION_DPAD_DOWN
