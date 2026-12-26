@@ -2,6 +2,8 @@ package app.knopf.tv;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
+import android.media.AudioManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -47,8 +49,7 @@ public class KnopfService extends AccessibilityService {
 
     /**
      * Tasten nur dann abfangen, wenn es eigene Belegungen gibt (oder gerade eine Taste eingelernt wird).
-     * Ständiges Abfangen verzögert jede Taste minimal – dann hält der Fernseher kurze OK-Drücke
-     * für lange (Menü „Öffnen/Deinstallieren“) und gehaltene Lautstärke-Tasten wirken nur stufenweise.
+     * Beim Abfangen wiederholt Android gehaltene Tasten nicht mehr, das übernimmt dann {@link #hold}.
      * Die YouTube-Umleitung braucht das Abfangen nicht.
      */
     public static void refresh() {
@@ -76,8 +77,66 @@ public class KnopfService extends AccessibilityService {
         updateFiltering();
     }
 
+    // ---------------- Gehaltene Tasten ----------------
+
+    private static final long HOLD_DELAY = 400, HOLD_STEP = 110, HOLD_MAX = 20_000;
+    private int heldKey = -1;
+    private long heldSince;
+
+    private final Runnable repeat = new Runnable() {
+        @Override
+        public void run() {
+            if (heldKey < 0 || SystemClock.uptimeMillis() - heldSince > HOLD_MAX) return;
+            repeatKey(heldKey);
+            main.postDelayed(this, HOLD_STEP);
+        }
+    };
+
+    /**
+     * Der erste Druck geht normal ans System. Bleibt Lautstärke oder Steuerkreuz gedrückt, wird
+     * er hier wiederholt, weil Android das bei abgefangenen Tasten nicht mehr selbst macht.
+     */
+    private void hold(KeyEvent e) {
+        main.removeCallbacks(repeat);
+        heldKey = -1;
+        // Wiederholt das System doch selbst, nichts doppelt machen
+        if (e.getAction() != KeyEvent.ACTION_DOWN || e.getRepeatCount() > 0) return;
+        switch (e.getKeyCode()) {
+            case KeyEvent.KEYCODE_VOLUME_UP:
+            case KeyEvent.KEYCODE_VOLUME_DOWN:
+                break;
+            case KeyEvent.KEYCODE_DPAD_UP:
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                if (Build.VERSION.SDK_INT < 33) return;
+                break;
+            default:
+                return;
+        }
+        heldKey = e.getKeyCode();
+        heldSince = SystemClock.uptimeMillis();
+        main.postDelayed(repeat, HOLD_DELAY);
+    }
+
+    private void repeatKey(int code) {
+        if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            AudioManager am = getSystemService(AudioManager.class);
+            if (am != null) am.adjustSuggestedStreamVolume(
+                    code == KeyEvent.KEYCODE_VOLUME_UP ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
+                    AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI);
+        } else if (Build.VERSION.SDK_INT >= 33) {
+            performGlobalAction(code == KeyEvent.KEYCODE_DPAD_UP ? GLOBAL_ACTION_DPAD_UP
+                    : code == KeyEvent.KEYCODE_DPAD_DOWN ? GLOBAL_ACTION_DPAD_DOWN
+                    : code == KeyEvent.KEYCODE_DPAD_LEFT ? GLOBAL_ACTION_DPAD_LEFT
+                    : GLOBAL_ACTION_DPAD_RIGHT);
+        }
+    }
+
     @Override
     public void onDestroy() {
+        heldKey = -1;
+        main.removeCallbacks(repeat);
         instance = null;
         super.onDestroy();
     }
@@ -86,6 +145,7 @@ public class KnopfService extends AccessibilityService {
     protected boolean onKeyEvent(KeyEvent e) {
         int code = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        hold(e);
 
         // Das Loslassen einer bereits behandelten Taste ebenfalls schlucken
         if (!down && code == swallowUpFor) {
