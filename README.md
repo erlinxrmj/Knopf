@@ -13,3 +13,5 @@ Auf dem Fernseher (z. B. mit der App „Downloader“) öffnen:
 https://github.com/erlinxrmj/Knopf/releases/latest/download/Knopf.apk
 
 Danach einmalig: Einstellungen → Geräteeinstellungen → Bedienungshilfen → **Knopf** → An.
+
+Versionen bis 1.1 haben eine andere Signatur: Vor der Installation von 1.2 die alte Version einmal deinstallieren.
